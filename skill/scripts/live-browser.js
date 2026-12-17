@@ -12508,6 +12508,156 @@ void main() {
     syncPageInteractionCursor();
   }
 
+  // Personal fork: keep the review UI in this script so a stock engine can serve it.
+  let reviewHost = null;
+  let reviewGroups = [];
+  let reviewStatus = '';
+  let reviewRoute = '';
+
+  function reviewNode(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function reviewButton(text, action, className) {
+    const button = reviewNode('button', text, className);
+    button.type = 'button';
+    button.addEventListener('click', action);
+    return button;
+  }
+
+  function reviewSpotlight(selector) {
+    window.postMessage({ source: 'impeccable-command', action: selector ? 'highlight' : 'unhighlight', selector }, '*');
+  }
+
+  function reviewTarget(selector) {
+    if (!selector || selector === 'body' || selector === 'html') return null;
+    try {
+      // Match the detector's open shadow-root syntax (browser-bundle/12-query.js).
+      const [first, ...steps] = selector.split(' >>> ');
+      let nodes = [...document.querySelectorAll(first)];
+      for (const step of steps) {
+        nodes = nodes.flatMap(node => node.shadowRoot ? [...node.shadowRoot.querySelectorAll(step)] : []);
+      }
+      return nodes.length === 1 && !own(nodes[0]) ? nodes[0] : null;
+    } catch { return null; }
+  }
+
+  function closeReview() {
+    reviewSpotlight(null);
+    reviewHost?.remove();
+    reviewHost = null;
+    updateGlobalBarState();
+  }
+
+  function openReview() {
+    if (reviewHost) return;
+    if (designState.open) toggleDesignPanel();
+    reviewHost = el('div', {
+      position: 'fixed', top: '14px', right: '14px', zIndex: String(Z.bar + 2),
+      width: 'min(370px, 100vw - 28px)',
+    });
+    reviewHost.id = PREFIX + '-review';
+    const root = reviewHost.attachShadow({ mode: 'open' });
+    const style = reviewNode('style');
+    style.textContent = `
+      :host { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      aside { font: 13px/1.52 ${FONT}; letter-spacing: normal; text-align: left; color: #f6f5f1;
+        background: #202120; border: 1px solid #444543; border-radius: 15px;
+        box-shadow: 0 12px 40px #0004; overflow: auto; overscroll-behavior: contain;
+        max-height: calc(100dvh - 108px); overflow-wrap: anywhere; }
+      header, footer, .row { display: flex; align-items: center; gap: 8px; }
+      header, footer { position: sticky; background: #202120; z-index: 1; padding: 12px 16px; }
+      header { top: 0; border-bottom: 1px solid #3d3f3c; }
+      footer { bottom: 0; border-top: 1px solid #3d3f3c; }
+      header strong { font-size: 16px; margin-right: auto; }
+      section { padding: 14px 16px; border-bottom: 1px solid #3d3f3c; }
+      section:last-child { border-bottom: none; }
+      button, textarea { font: inherit; color: inherit; background: #353735;
+        border-radius: 7px; padding: 6px 10px; border: 0; }
+      button { cursor: pointer; font-weight: 550; }
+      button:hover { background: #474944; }
+      button:focus-visible, textarea:focus-visible { outline: 2px solid #ffce65; }
+      button:disabled { opacity: .55; cursor: default; }
+      code, .target { font: 12px/1.5 ${MONO}; display: block; color: #ffce65; }
+      .target { width: 100%; text-align: left; background: #302e28; }
+      .target[aria-pressed=true] { box-shadow: inset 0 0 0 1px #ffce65; }
+      .muted { color: #bcbdba; font-size: 12px; }
+      article { margin-top: 12px; }
+      p { margin: 4px 0; }
+      .row strong { flex: 1; }
+    `;
+    const panel = reviewNode('aside');
+    panel.lang = 'ko';
+    panel.setAttribute('aria-label', '화면 검토');
+    const header = reviewNode('header');
+    const side = reviewButton('왼쪽으로', () => {
+      const left = reviewHost.style.right !== 'auto';
+      reviewHost.style.left = left ? '14px' : 'auto';
+      reviewHost.style.right = left ? 'auto' : '14px';
+      side.textContent = left ? '오른쪽으로' : '왼쪽으로';
+    });
+    header.append(reviewNode('strong', '화면 검토'), side, reviewButton('닫기', closeReview));
+    const results = reviewNode('div', '', 'results');
+    results.setAttribute('aria-live', 'polite');
+    panel.append(header, results);
+    root.append(style, panel);
+    uiAppend(reviewHost);
+    defangOutsideHandlers(reviewHost);
+    renderReviewFindings();
+    updateGlobalBarState();
+  }
+
+  function renderReviewFindings() {
+    if (!reviewHost) return;
+    const results = reviewHost.shadowRoot.querySelector('.results');
+    const summary = reviewNode('section');
+    const count = reviewGroups.reduce((n, group) => n + group.findings.length, 0);
+    summary.append(reviewNode('strong', 'Detect · ' + (reviewStatus || count + '건')));
+    if (count) summary.append(reviewNode('p', '위치를 누르면 화면에서 강조됩니다. 각 경고는 검토 후보입니다.', 'muted'));
+    results.replaceChildren(summary);
+    for (const group of reviewGroups) {
+      const block = reviewNode('section');
+      const { selector, isPageLevel, isHidden } = group;
+      const page = isPageLevel || selector === 'body' || selector === 'html';
+      const target = !page && !isHidden && reviewTarget(selector);
+      if (target) {
+        const jump = reviewButton('↗ ' + selector, () => {
+          const active = jump.getAttribute('aria-pressed') === 'true';
+          results.querySelectorAll('.target').forEach(b => b.setAttribute('aria-pressed', 'false'));
+          reviewSpotlight(null);
+          if (active) return;
+          if (reviewRoute !== location.href || reviewTarget(selector) !== target) {
+            showToast('대상이 바뀌었습니다. Detect를 다시 실행하세요.');
+            return;
+          }
+          jump.setAttribute('aria-pressed', 'true');
+          reviewSpotlight(selector);
+        }, 'target');
+        jump.setAttribute('aria-pressed', 'false');
+        block.append(jump);
+      } else {
+        block.append(reviewNode('code', page ? '페이지 전체 · 개별 위치 미확인' :
+          (isHidden ? '숨겨진 요소 · ' : '위치 확인 필요 · ') + selector));
+      }
+      for (const finding of group.findings) {
+        const row = reviewNode('article');
+        const title = reviewNode('div', '', 'row');
+        title.append(reviewNode('strong', finding.name || finding.type));
+        row.append(title, reviewNode('div', finding.severity + ' · ' + finding.type, 'muted'));
+        if (finding.detail) row.append(reviewNode('p', finding.detail));
+        if (finding.description && finding.description !== finding.detail) {
+          row.append(reviewNode('p', finding.description, 'muted'));
+        }
+        block.append(row);
+      }
+      results.append(block);
+    }
+  }
+
   let detectReady = false; // true once detect script posts 'impeccable-ready'
   let detectPendingScan = false; // scan requested before script was ready
 
@@ -12554,6 +12704,11 @@ void main() {
     updateGlobalBarState();
 
     if (detectActive) {
+      reviewGroups = [];
+      reviewRoute = location.href;
+      reviewStatus = '검사 중…';
+      openReview();
+      renderReviewFindings();
       if (!detectScriptLoaded) {
         detectPendingScan = true;
         loadDetectScript();
@@ -12567,6 +12722,9 @@ void main() {
       activeDetectScanId = null;
       pendingDetectScanId = null;
       detectCount = 0;
+      reviewGroups = [];
+      reviewStatus = '';
+      closeReview();
       updateGlobalBarState();
     }
   }
@@ -12626,10 +12784,21 @@ void main() {
     const s = document.createElement('script');
     s.src = 'http://localhost:' + PORT + '/detect.js';
     s.dataset.impeccableExtension = 'true';
+    s.onerror = () => {
+      detectScriptLoaded = false;
+      reviewStatus = '검사기를 불러오지 못했습니다. Detect를 껐다 켜세요.';
+      renderReviewFindings();
+    };
     document.head.appendChild(s);
   }
 
   function onDetectMessage(e) {
+    if (e.source !== window) return;
+    if (detectActive && e.data?.source === 'impeccable-error') {
+      reviewStatus = '검사 실패 · ' + String(e.data.message || '원인 미확인');
+      renderReviewFindings();
+      return;
+    }
     if (!e.data || typeof e.data.source !== 'string') return;
     // Detection script is loaded and ready
     if (e.data.source === 'impeccable-ready') {
@@ -12643,6 +12812,10 @@ void main() {
     if (e.data.source === 'impeccable-results') {
       if (!detectActive) return;
       if (activeDetectScanId && e.data.scanId !== activeDetectScanId) return;
+      if (!activeDetectScanId || !Array.isArray(e.data.findings)) return;
+      reviewGroups = e.data.findings.filter(group => typeof group?.selector === 'string' && Array.isArray(group.findings));
+      reviewStatus = '';
+      renderReviewFindings();
       detectCount = e.data.count || 0;
       if (detectActive && pendingDetectScanId && detectCount === 0) {
         showToast(DETECT_EMPTY_MESSAGE, 3200);
@@ -12714,6 +12887,8 @@ void main() {
     document.removeEventListener('click', handleClick, true);
     document.removeEventListener('keydown', handleKeyDown, true);
     document.removeEventListener('focusout', stopFocusOutIntoChrome, true);
+    reviewHost?.remove();
+    reviewHost = null;
     window.removeEventListener('message', onDetectMessage);
     // Remove detection overlays
     window.postMessage({ source: 'impeccable-command', action: 'remove' }, '*');
@@ -13158,6 +13333,7 @@ void main() {
 
   function toggleDesignPanel() {
     if (pendingApplyInFlight) { showManualApplyBusyToast(); return; }
+    if (reviewHost) closeReview();
     designState.open = !designState.open;
     renderDesignChrome();
     updateGlobalBarState();
