@@ -61,3 +61,26 @@ node --test fork/review.test.mjs
 ```
 
 출력의 `devUrl`로 접속한다. 화면에서 [Review 절차](CHANGES.md)를 따른다. CLI에서 전송 내용을 직접 점검할 경우 같은 앱 경로에서 `"$FORK_DIR/skill/scripts/impeccable" live-poll`을 호출한다. 이 명령은 한 이벤트를 소비하므로 에이전트의 poll과 동시에 실행하지 않는다. 수신 확인만 했다면 `"$FORK_DIR/skill/scripts/impeccable" live-poll --reply EVENT_ID steer_done "전송 확인. 코드 변경 없음."`으로 응답한다. 세션을 마치면 `"$FORK_DIR/skill/scripts/impeccable" live-server stop`으로 정리한다.
+
+## macOS에서 테스트를 재현할 때
+
+2026-12-17에 확인한 환경은 Apple Silicon과 Node 24다. Node 26에서는 `live-agent-target`의 일부 시간 제한 테스트가 실패했다. 테스트용 shell이 보호 경로가 들어간 PATH를 지우면 Node를 찾지 못한다. 아래 예시에서 `NODE_BIN`은 Node 24 실행 파일이 들어 있는 폴더다. Bun으로 설치한 로컬 의존성과 저장소 루트에서 실행한다.
+
+```sh
+NODE_BIN="$(dirname "$(command -v node)")"
+(
+  export PATH="$NODE_BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  node --version
+  export IMPECCABLE_CREDENTIAL_STORE=file
+  export IMPECCABLE_BIN="$PWD/target/release/impeccable"
+  cargo build --release -p impeccable
+  unset IMPECCABLE_HOME
+  node scripts/run-tests.mjs oracle
+  node scripts/run-tests.mjs live
+  node --test fork/review.test.mjs
+)
+```
+
+- 배포된 engine과 개발 브랜치의 동작이 다를 수 있어 oracle은 같은 checkout에서 빌드한 binary로 검증한다. 위 `unset`은 subshell 안에서만 적용된다. Live 실험에 쓰던 `IMPECCABLE_HOME`을 그대로 넘기면 macOS Loop 검사 두 건이 fixture의 가상 홈을 찾지 못했다.
+- 확장 검증은 `bunx puppeteer browsers install chrome`으로 해당 버전의 브라우저를 준비한다. 병렬 실행 중 두 Loop 테스트가 정해진 시간 안에 끝나지 않아 `node --test --test-concurrency=1 tests/extension-*.test.mjs`로 같은 테스트를 순차 검증했다.
+- `bun run test:live-e2e` 전체 실행 전에 React 경로만 빨리 확인할 때는 `IMPECCABLE_E2E_ONLY=vite8-react-plain bun run test:live-e2e`를 쓴다. 이 테스트는 가짜 에이전트가 임시 앱을 고치며 실제 브라우저에서 결과를 확인한다.
