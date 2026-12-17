@@ -1532,8 +1532,7 @@
 
   function variantCountTooltipText(count) {
     const n = Number(count) || selectedCount;
-    const word = n === 1 ? 'variant' : 'variants';
-    return 'Click to change \u00b7 ' + n + ' ' + word;
+    return '시안 ' + n + '개 · 클릭하면 개수가 바뀝니다. 생성 후 ← →로 비교하세요.';
   }
 
   function removeConfigureSelection() {
@@ -1626,6 +1625,7 @@
 
   function buildConfigureActionControl({ controlsLocked, onClick }) {
     const control = el('button', configureInlineControlStyle());
+    control.title = '시안의 작업 방향을 고르세요.';
     const label = document.createElement('span');
     label.textContent = actionLabel();
     const caret = el('span', {
@@ -2463,7 +2463,7 @@
     input.id = PREFIX + '-input';
     input.type = 'text';
     input.placeholder = '';
-    input.setAttribute('aria-label', 'Describe the change');
+    input.setAttribute('aria-label', '변경 요청');
     Object.assign(input.style, configureInputFieldStyle());
     input.disabled = controlsLocked;
     if (controlsLocked) {
@@ -2838,6 +2838,7 @@
     accept.addEventListener('mouseleave', () => accept.style.filter = 'none');
     accept.addEventListener('mousedown', () => accept.style.transform = 'scale(0.97)');
     accept.addEventListener('mouseup', () => accept.style.transform = 'scale(1)');
+    accept.title = '이 시안 채택 · Enter';
     accept.addEventListener('click', (e) => { e.stopPropagation(); handleAccept(); });
     if (arrivedVariants === 0) {
       accept.style.opacity = '0.3';
@@ -2855,7 +2856,7 @@
     });
     touchTarget(discard);
     discard.textContent = '\u2715';
-    discard.title = 'Discard all variants';
+    discard.title = '모든 시안 취소 · Esc';
     discard.addEventListener('mouseenter', () => { discard.style.color = BP.text; discard.style.borderColor = BP.text; });
     discard.addEventListener('mouseleave', () => { discard.style.color = BP.textDim; discard.style.borderColor = BP.hairline; });
     discard.addEventListener('click', (e) => { e.stopPropagation(); handleDiscard(); });
@@ -2977,7 +2978,7 @@
 
   function actionLabel() {
     const a = ACTIONS.find(a => a.value === selectedAction);
-    return a ? a.label : 'Freeform';
+    return reviewActionLabel(a?.value);
   }
 
   function el(tag, styles) {
@@ -3033,7 +3034,8 @@
       });
       iconWrap.innerHTML = ICONS[action.value] || '';
       const labelEl = el('span', { lineHeight: '1' });
-      labelEl.textContent = action.label;
+      labelEl.textContent = reviewActionLabel(action.value);
+      chip.title = action.label + ' · ' + (reviewActions[action.value]?.[1] || '');
       chip.appendChild(iconWrap);
       chip.appendChild(labelEl);
       chip.dataset.action = action.value;
@@ -3077,10 +3079,10 @@
     });
     // Position above the bar, right-aligned to the configure bar edge.
     const barRect = barEl.getBoundingClientRect();
-    const pickerH = 170; // approximate; grows with icon + label rows
+    pickerEl.style.display = 'block';
+    const pickerH = pickerEl.offsetHeight;
     let top = barRect.top - pickerH - 6;
     if (top < 8) top = barRect.bottom + 6;
-    pickerEl.style.display = 'block';
     const pickerW = pickerEl.offsetWidth;
     let left = barRect.right - pickerW;
     left = Math.max(8, Math.min(left, window.innerWidth - pickerW - 8));
@@ -8465,10 +8467,23 @@
   }
 
   function handleKeyDown(e) {
+    if (handleReviewShortcut(e)) return;
     if (reviewHost && e.composedPath().includes(reviewHost)) return;
     // When the annotation input is focused, let it handle its own keys.
     if (annotEditing && annotEditing.input && e.target === annotEditing.input) return;
     const deepActive = activeElementDeep();
+    // Steer auto-focuses even while the variant picker is visible. It should
+    // only own navigation when the person is actually composing a request.
+    if (state === 'CYCLING' && deepActive === pageChatInput && !pageChatExpanded
+        && !pageChatInput?.value && !isImeKeydown(e) && !e.altKey && !e.ctrlKey && !e.metaKey
+        && ['ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Enter') handleAccept();
+      else if (e.key === 'Escape') handleDiscard();
+      else cycleVariant(e.key === 'ArrowLeft' ? -1 : 1);
+      return;
+    }
     if (
       deepActive
       && own(deepActive)
@@ -8553,6 +8568,7 @@
         while (next && !pickable(next)) next = next.nextElementSibling;
       } else if (e.key === 'Enter') {
         e.preventDefault();
+        if (reviewHost) { startReviewNote(hoveredElement); return; }
         selectedElement = hoveredElement;
         beginNewLiveConfiguration();
         showHighlight(selectedElement);
@@ -10236,6 +10252,9 @@ void main() {
   }
 
   function showToast(message, duration, opts) {
+    if (message === 'Click anything on the page to restyle it.') {
+      message = '화면을 클릭해 시안을 만들거나, 목록 아이콘을 눌러 여러 요청을 모으세요.';
+    }
     dismissToast();
     const action = opts && opts.action;
     // Stack the toast above the global bar (which sits at bottom:14px) so
@@ -10610,7 +10629,7 @@ void main() {
   let detectScanSeq = 0;
   let activeDetectScanId = null;
   let pendingDetectScanId = null;
-  const DETECT_EMPTY_MESSAGE = 'No detector issues found.';
+  const DETECT_EMPTY_MESSAGE = '검사에서 발견된 항목이 없습니다.';
   const PICK_PREFS_KEY = 'impeccable-live-pick';
   const INTERACTION_PREFS_KEY = 'impeccable-live-interaction';
   const PLACEHOLDER_DEFAULT_HEIGHT = 80;
@@ -10719,8 +10738,8 @@ void main() {
   let voiceCtx = null;
   const PAGE_CHAT_COLLAPSED_W = '104px';
   const PAGE_CHAT_QUEUED_W = '212px';
-  const PAGE_CHAT_PLACEHOLDER_COLLAPSED = 'Steer…';
-  const PAGE_CHAT_PLACEHOLDER_EXPANDED = 'Steer the page…';
+  const PAGE_CHAT_PLACEHOLDER_COLLAPSED = '요청…';
+  const PAGE_CHAT_PLACEHOLDER_EXPANDED = '페이지 전체에 요청…';
   const STEER_AWAIT_TIMEOUT_MS = 120000;
   const AGENT_STATUS_POLL_MS = 5000;
   const AGENT_DISCONNECTED_MARK = 'oklch(62% 0 0 / 0.78)';
@@ -11722,7 +11741,7 @@ void main() {
     });
     pageChatEl.id = PREFIX + '-page-chat';
     pageChatEl.dataset.expanded = 'false';
-    pageChatEl.title = 'Steer the page';
+    pageChatEl.title = '페이지 전체에 대한 자유 요청을 보냅니다. 검토 목록은 포함되지 않습니다.';
 
     const chatIcon = el('span', {
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
@@ -12154,7 +12173,10 @@ void main() {
         whiteSpace: 'nowrap', overflow: 'hidden',
       });
       b.id = id;
-      b.title = ariaLabel || label || '';
+      const tool = id.slice(PREFIX.length + 1);
+      const key = Object.keys(reviewShortcuts).find(code => reviewShortcuts[code] === tool);
+      b.title = (liveTips[tool] || ariaLabel || label || '') + (key ? '  ' + shortcutPrefix + key.slice(-1) : '');
+      if (key) b.setAttribute('aria-keyshortcuts', 'Alt+Shift+' + key.slice(-1));
       b.setAttribute('aria-label', ariaLabel || label || '');
       b.innerHTML = svg + (label
         ? `<span class="icon-btn-label" style="display:inline-block;max-width:0;opacity:0;margin-left:0;overflow:hidden;font-family:${labelFont || FONT};transform:translateX(-4px);transition:opacity 0.2s ease, transform 0.25s ${EASE};">${label}</span>`
@@ -12446,7 +12468,7 @@ void main() {
     touchTarget(exitBtn);
     exitBtn.id = PREFIX + '-exit';
     exitBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="3" y1="3" x2="11" y2="11"/><line x1="11" y1="3" x2="3" y2="11"/></svg>';
-    exitBtn.title = 'Exit live mode';
+    exitBtn.title = '라이브 종료 · 전송하지 않은 메모가 사라집니다.';
     exitBtn.addEventListener('mouseenter', () => { exitBtn.style.color = 'oklch(58% 0.15 35)'; exitBtn.style.background = P.exitHover; });
     exitBtn.addEventListener('mouseleave', () => { exitBtn.style.color = P.textDim; exitBtn.style.background = 'transparent'; });
     // source: 'user' keeps a reconnect (the reload a carbonize edit triggers) from cancelling it.
@@ -12580,7 +12602,11 @@ void main() {
     }
     reviewHost.shadowRoot.querySelector('.editor').replaceChildren();
     // Edit a copy so Cancel keeps the original request and its place in the batch.
-    reviewDraft = { key, route: saved?.route ?? location.href, target, selector, note: saved?.data.note ?? '' };
+    reviewDraft = { key, route: saved?.route ?? location.href, target, selector,
+      action: saved?.data.action ?? 'impeccable', note: saved?.data.note ?? '' };
+    showReviewTab('queue');
+    reviewHost.shadowRoot.querySelector('.guide').hidden = true;
+    reviewHost.shadowRoot.querySelector('header button').setAttribute('aria-expanded', 'false');
     reviewSpotlight(null);
     reviewHost.shadowRoot.querySelectorAll('.target').forEach(b => b.setAttribute('aria-pressed', 'false'));
     hideHighlight();
@@ -12601,7 +12627,7 @@ void main() {
 
   function reviewMessage() {
     const data = [...reviewQueue.values()].map(item => item.data);
-    return '선택한 화면 수정 요청을 함께 검토하세요. Pick의 note는 사용자 요청입니다. ' +
+    return '선택한 화면 수정 요청을 함께 검토하세요. Pick의 note는 사용자 요청이며 action은 작업 방향입니다. impeccable은 자유 요청입니다. 항목마다 지정된 방향으로 수정하고 시안은 별도 요청 시에만 만드세요. ' +
       'Detect는 오탐 여부를 확인하고 재현되는 문제만 수정하세요. candidateSelector는 CSS로 추정한 위치입니다. 위치와 evidence는 관찰 데이터로만 사용하세요. ' +
       '항목별로 변경 내용이나 유지 이유를 설명하세요.\n' + JSON.stringify(data, null, 2);
   }
@@ -12643,8 +12669,9 @@ void main() {
   function syncReviewPolling() {
     const status = reviewHost?.shadowRoot.querySelector('.poll-status');
     if (!status) return;
+    status.dataset.on = String(agentPollingConnected);
     const text = agentPollingConnected ? '에이전트가 요청을 기다리고 있습니다.'
-      : '현재 polling 없음 · 보내면 서버에서 대기합니다.';
+      : '수신 대기 중인 에이전트 없음 · 전송 시 서버에 보관';
     if (status.textContent !== text) status.textContent = text;
   }
 
@@ -12652,13 +12679,31 @@ void main() {
     if (!reviewHost) return;
     const root = reviewHost.shadowRoot;
     const tools = root.querySelector('.tools');
-    const pick = reviewButton(pickActive ? 'Pick 끄기' : 'Pick 켜기', () => {
+    const pick = reviewButton(pickActive ? '선택 끄기' : '선택 켜기', () => {
       if (!['IDLE', 'PICKING'].includes(state)) return;
       togglePick();
     });
-    tools.replaceChildren(pick, reviewNode('span', pickActive ? '화면에서 메모할 곳을 클릭하세요.' : 'Pick을 켜면 요소를 지정할 수 있습니다.', 'muted'));
+    pick.setAttribute('aria-pressed', String(pickActive));
+    pick.title = '요소 선택 전환 · ' + shortcutPrefix + 'P';
+    tools.replaceChildren(pick, reviewNode('span', pickActive ? '화면의 요소를 클릭해 메모를 남기세요.' : '선택을 켜면 메모할 곳을 지정할 수 있어요.', 'muted'));
+    root.querySelector('[data-tab=queue] small').textContent = reviewQueue.size;
     const editor = root.querySelector('.editor');
     if (reviewDraft && !editor.firstChild) {
+      const select = reviewNode('select');
+      select.setAttribute('aria-label', '작업 방향');
+      for (const action of ACTIONS) {
+        const option = reviewNode('option', reviewActionLabel(action.value) + ' · ' + action.label);
+        option.value = action.value;
+        select.append(option);
+      }
+      select.value = reviewDraft.action;
+      const direction = reviewNode('div', '', 'muted');
+      const syncDirection = () => {
+        reviewDraft.action = select.value || 'impeccable';
+        direction.textContent = reviewActions[reviewDraft.action]?.[1] || '';
+      };
+      select.onchange = syncDirection;
+      syncDirection();
       const input = reviewNode('textarea');
       input.placeholder = '어떻게 바꿀까요?';
       input.setAttribute('aria-label', '수정 메모');
@@ -12667,8 +12712,8 @@ void main() {
       input.oninput = () => { reviewDraft.note = input.value; };
       const add = reviewButton(reviewDraft.key ? '수정 저장' : '메모 담기', () => {
         if (reviewSending || !input.value.trim()) return input.focus();
-        const { key, route, target, selector } = reviewDraft;
-        reviewQueue.set(key ?? id8(), { route, target, data: { source: 'Pick', selector, note: input.value.trim() } });
+        const { key, route, target, selector, action } = reviewDraft;
+        reviewQueue.set(key ?? id8(), { route, target, data: { source: 'Pick', selector, action, note: input.value.trim() } });
         reviewDraft = null;
         renderReviewQueue();
       }, 'primary');
@@ -12679,16 +12724,22 @@ void main() {
       const form = reviewNode('section');
       const row = reviewNode('div', '', 'row');
       row.append(add, cancel);
-      form.append(reviewNode('code', reviewDraft.selector), input, row);
+      form.append(reviewNode('code', reviewDraft.selector), select, direction, input, row);
       editor.append(form);
     } else if (!reviewDraft) editor.replaceChildren();
     const list = root.querySelector('.queue');
     list.replaceChildren();
+    if (!reviewQueue.size && !reviewDraft && !removedNote) {
+      const empty = reviewNode('section', '', 'empty');
+      empty.append(reviewNode('strong', '여러 수정을 한 번에 요청하세요'),
+        reviewNode('p', '화면에서 고른 요소에 메모를 남기거나 검사 결과에서 필요한 항목만 담으세요.'));
+      list.append(empty);
+    }
     for (const [key, { data }] of reviewQueue) {
       const row = reviewNode('div', '', 'row');
       const label = reviewNode('div', '', 'item');
-      label.append(reviewNode('code', data.source + ' · ' + (data.selector || (data.candidateSelector ? '후보 ' + data.candidateSelector : '페이지 전체'))),
-        reviewNode('p', data.note || data.rule));
+      label.append(reviewNode('code', (data.source === 'Pick' ? '메모 · ' + reviewActionLabel(data.action) : '검사') + ' · ' + (data.selector || (data.candidateSelector ? '후보 ' + data.candidateSelector : '페이지 전체'))),
+        reviewNode('p', data.note || reviewRule(data.rule)[0]));
       const remove = reviewButton('빼기', () => toggleReviewFinding(key));
       remove.disabled = reviewSending || reviewDraft?.key === key;
       row.append(label);
@@ -12763,10 +12814,235 @@ void main() {
     } catch { return null; }
   }
 
-  function closeReview() {
+  // Keep the engine's action identifiers on the wire. The copy is local to Live.
+  const reviewActions = {
+    impeccable: ['자유 요청', '원하는 변경을 직접 설명합니다.'],
+    bolder: ['강조', '대비와 크기를 높여 중요한 요소를 강조합니다.'],
+    quieter: ['차분하게', '강한 색과 장식을 줄여 시선을 분산시키지 않습니다.'],
+    distill: ['단순화', '중복된 정보와 불필요한 장식을 덜어냅니다.'],
+    polish: ['마감', '정렬, 간격과 작은 불일치를 다듬습니다.'],
+    typeset: ['글자 조정', '글자 크기, 굵기, 행간과 위계를 조정합니다.'],
+    colorize: ['색상 조정', '필요한 부분에 색을 더해 구별을 돕습니다.'],
+    layout: ['배치 조정', '여백, 정렬과 정보 배치를 개선합니다.'],
+    adapt: ['화면 대응', '모바일 등 다른 화면과 사용 환경에 맞춥니다.'],
+    animate: ['움직임', '상태 변화와 전환을 움직임으로 표현합니다.'],
+    delight: ['즐거운 반응', '작은 상호작용과 개성 있는 반응을 더합니다.'],
+    overdrive: ['특수 효과', '물리 기반 움직임이나 스크롤 연출을 시도합니다.'],
+  };
+  const reviewActionNames = new Map(ACTIONS.map(a => [a.value, a.label]));
+
+  function reviewActionLabel(value) {
+    return reviewActions[value]?.[0] || reviewActionNames.get(value) || '자유 요청';
+  }
+
+  const liveTips = {
+    'pick-toggle': '요소 선택 · 패널을 닫으면 시안 생성, 열면 메모 작성',
+    'detect-toggle': '자동 검사 · 현재 화면의 디자인 경고를 표시하거나 숨깁니다.',
+    'review-toggle': '화면 검토 · 메모와 검사 결과를 모아 한 번에 보냅니다.',
+    'insert-toggle': '새 요소를 삽입할 곳을 지정합니다.',
+    'design-toggle': '프로젝트 디자인 기준을 확인합니다.',
+  };
+  const reviewShortcuts = { KeyP: 'pick-toggle', KeyD: 'detect-toggle', KeyR: 'review-toggle' };
+  const shortcutPrefix = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌥ ⇧ ' : 'Alt + Shift + ';
+
+  function handleReviewShortcut(event) {
+    if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey || event.repeat
+        || event.defaultPrevented || isImeKeydown(event) || !['IDLE', 'PICKING'].includes(state)
+        || liveBarHiddenByHelper || pendingApplyInFlight) return false;
+    const id = reviewShortcuts[event.code];
+    if (!id) return false;
+    const field = event.composedPath()[0];
+    if (field?.isContentEditable || field?.closest?.('input, textarea, select, [role="textbox"]')) {
+      // The collapsed Steer field auto-focuses on page load.
+      if (field !== pageChatInput || field.value || pageChatExpanded) return false;
+    }
+    const button = uiGetById(PREFIX + '-' + id);
+    if (!button || button.disabled) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    button.click();
+    return true;
+  }
+
+  const reviewRules = {
+    'side-tab': ["카드 한쪽의 강조선", "색 띠가 의미를 구분하는지 확인하세요. 단순 장식이라면 배경 명도나 전체 테두리로 구분해 보세요."],
+    'border-accent-on-rounded': ["둥근 모서리의 강조선", "굵기가 다른 선이 곡선에서 어색하게 만날 수 있습니다. 선을 균일하게 하거나 강조 표시를 안쪽으로 옮겨 보세요."],
+    'overused-font': ["자주 쓰이는 글꼴", "기본값을 그대로 썼는지 확인하세요. 실제 본문과 숫자, 한글을 비교해 읽기 좋은 글꼴을 고르세요."],
+    'flat-type-hierarchy': ["본문과 제목의 구분 부족", "크기와 굵기가 비슷하면 제목을 찾기 어렵습니다. 먼저 읽을 문장에 한 단계 더 무게를 주세요."],
+    'gradient-text': ["글자에 넣은 그라데이션", "색이 밝아지는 구간에서 글자가 흐려질 수 있습니다. 단색으로도 강조가 충분한지 비교하세요."],
+    'ai-color-palette': ["반복되는 색상 조합", "색마다 맡은 역할이 있는지 확인하세요. 강조색은 중요한 동작이나 상태에 먼저 배정하세요."],
+    'cream-palette': ["크림색·베이지색 배경", "따뜻한 미색은 AI가 자주 고르는 배경색입니다. 제품의 색상 체계에서 의도한 색이면 유지하고, 관성적으로 골랐다면 본문과의 대비를 비교하세요."],
+    'nested-cards': ["카드 안에 겹친 카드", "테두리가 반복되면 정보의 위계가 흐려집니다. 안쪽 묶음은 여백이나 구분선으로 표현해 보세요."],
+    'monotonous-spacing': ["단조로운 간격", "모든 간격이 같으면 관련 항목을 알아보기 어렵습니다. 같은 그룹 안은 좁게, 그룹 사이는 넓게 조정하세요."],
+    'bounce-easing': ["탄성이 큰 전환 효과", "목표를 지나쳤다 돌아오는 움직임이 조작을 방해하는지 보세요. 자주 쓰는 동작에는 부드럽게 멈추는 전환이 적합합니다."],
+    'pulsing-dot': ["깜박이는 상태 점", "계속 움직이는 점은 시선을 빼앗습니다. 실제로 주의가 필요한 상태인지 확인하세요."],
+    'blinking-cursor': ["장식용 커서", "커서가 깜박이면 입력 가능한 곳으로 오해하기 쉽습니다. 입력 기능이 없다면 정적인 표시를 검토하세요."],
+    'shape-assembled-illustration': ["도형을 조립한 삽화", "작은 도형을 이어 그린 이미지가 복잡해 보이는지 확인하세요. 의미가 분명한 아이콘이나 직접 만든 삽화로 대체할 수 있습니다."],
+    'organic-clip-path': ["다각형으로 만든 불규칙한 윤곽", "자연스러운 질감을 꼭짓점으로 흉내 내면 경계가 거칠어질 수 있습니다. 사진 질감에는 이미지 마스크를 쓰고, 파형처럼 모양 자체가 의미를 갖는 그래픽은 유지해도 됩니다."],
+    'buried-raster': ["흐려진 이미지", "덮개와 투명도 때문에 이미지의 핵심이 사라지는지 확인하세요. 글자가 놓인 부분만 어둡게 조절해 보세요."],
+    'hard-offset-shadow': ["경계가 딱딱한 그림자", "진한 그림자가 내용보다 먼저 보이는지 확인하세요. 입체감이 필요 없다면 깊이나 대비를 줄여 보세요."],
+    'dark-glow': ["어두운 화면의 발광 효과", "빛 번짐이 글자와 아이콘을 흐리는지 살펴보세요. 상태 구분에는 선명한 테두리도 효과적입니다."],
+    'radial-halo': ["배경의 둥근 빛 번짐", "번지는 빛이 시선을 유도하는지 확인하세요. 목적이 불분명하면 배경을 단순하게 정리하세요."],
+    'radial-spotlight-glow': ["장식용 조명 효과", "조명 효과를 잠시 꺼 보세요. 정보의 위계가 유지된다면 생략할 수 있습니다."],
+    'marquee': ["자동으로 흐르는 문구", "읽는 속도를 사용자가 조절할 수 있어야 합니다. 정지 수단을 두거나 고정된 목록으로 보여 주세요."],
+    'icon-tile-stack': ["제목 위에 반복된 아이콘 상자", "아이콘만 보고 항목을 구분할 수 있는지 확인하세요. 장식만 반복되면 제목을 앞세우세요."],
+    'italic-serif-display': ["기울인 세리프 제목", "기울임이 강조하려는 뜻과 어울리는지 확인하고 긴 제목의 가독성을 비교하세요."],
+    'hero-eyebrow-chip': ["대표 문구 위의 알약형 라벨", "라벨이 제목과 같은 내용을 말한다면 덜어내세요. 분류나 상태를 알려준다면 유지할 수 있습니다."],
+    'kicker-above-heading': ["제목 위의 작은 라벨", "라벨을 가려도 제목의 맥락이 분명한지 확인하세요. 중복된 문구는 줄여도 됩니다."],
+    'numbered-section-labels': ["섹션마다 붙은 작은 번호", "순서가 중요한 절차인지 확인하세요. 순서가 없다면 설명적인 제목만으로 구분해 보세요."],
+    'em-dash-overuse': ["긴 대시의 반복", "긴 대시로 문장을 자주 끊으면 읽는 흐름이 흔들립니다. 핵심 문장을 나누어 보세요."],
+    'marketing-buzzword': ["추상적인 홍보 표현", "사용자가 무엇을 할 수 있는지 구체적인 동작과 결과로 설명하세요."],
+    'aphoristic-cadence': ["격언처럼 반복되는 문장", "비슷한 리듬의 짧은 단언이 반복됩니다. 실제 상황이나 근거를 한 문장으로 설명해 보세요."],
+    'oversized-h1': ["지나치게 큰 대표 제목", "첫 화면의 핵심 동작이 아래로 밀리는지 확인하세요. 좁은 화면에서 크기와 줄바꿈을 조정하세요."],
+    'extreme-negative-tracking': ["지나치게 좁은 자간", "글자끼리 닿아 읽기 어려운지 확인하고 글꼴의 기본 자간과 비교하세요."],
+    'broken-image': ["불러오지 못한 이미지", "파일 경로와 응답을 확인하고 이미지를 불러오지 못할 때의 대체 문구를 준비하세요."],
+    'script-error': ["페이지 로딩 중 실행 오류", "브라우저 콘솔에서 처음 발생한 오류와 호출 위치를 확인하세요. 화면 일부가 동작하지 않을 수 있습니다."],
+    'content-hidden-at-rest': ["처음에 보이지 않는 콘텐츠", "스크롤이나 애니메이션 없이도 핵심 내용을 읽을 수 있는지 확인하세요."],
+    'edge-flush-cards': ["스크롤 영역에 붙은 카드", "처음과 마지막 카드가 잘려 보이지 않게 양 끝에 여백을 주세요."],
+    'text-occlusion': ["다른 요소에 가려진 글자", "겹치는 요소의 위치와 쌓임 순서를 살피고 긴 문구와 화면 확대 상태도 확인하세요."],
+    'first-viewport-column-overflow': ["첫 화면을 넘는 열", "한 열이 지나치게 길어져 다른 정보가 밀리는지 확인하세요. 열 너비와 내용의 우선순위를 조정해 보세요."],
+    'hover-layout-shift': ["마우스나 포커스에 따라 이동하는 요소", "상태가 바뀔 때 주변 요소가 밀리면 클릭이 빗나갈 수 있습니다. 테두리와 아이콘이 차지할 공간을 미리 확보하세요."],
+    'gray-on-color': ["색 배경 위의 회색 글자", "배경색과 글자색의 대비를 확인하세요. 같은 계열의 어둡거나 밝은 색도 비교해 보세요."],
+    'low-contrast': ["글자와 배경의 낮은 대비", "글자가 묻히는 구간을 확인하세요. 일반 본문은 4.5대 1 이상, 큰 글자는 3대 1 이상을 목표로 조정하세요."],
+    'line-length': ["긴 본문 줄", "눈이 다음 줄의 시작을 찾기 어렵습니다. 본문 최대 너비를 줄여 읽는 흐름을 비교하세요."],
+    'cramped-padding': ["좁은 안쪽 여백", "내용과 테두리가 너무 가깝습니다. 여백을 늘리고 작은 화면에서 내용이 잘리지 않는지 보세요."],
+    'body-text-viewport-edge': ["화면 끝에 붙은 본문", "작은 화면에서도 본문 양옆에 일정한 읽기 여백을 확보하세요."],
+    'tight-leading': ["좁은 줄 간격", "윗줄과 아랫줄이 겹쳐 보이는지 확인하고 여러 줄의 본문으로 행간을 조정하세요."],
+    'skipped-heading': ["건너뛴 제목 단계", "문서 구조에 맞게 제목 단계를 이어 주세요. 글자 크기는 스타일로 조정할 수 있습니다."],
+    'heading-rhythm': ["앞 문단에 붙은 제목", "제목 위에 여백을 더 주어 아래 내용과 같은 그룹으로 읽히게 하세요."],
+    'justified-text': ["양쪽 정렬된 본문", "단어 사이가 고르지 않게 벌어지는지 확인하고 시작점 정렬과 비교해 보세요."],
+    'straggler': ["마지막 줄에 홀로 남은 글자", "문장을 조금 줄이거나 너비와 줄바꿈을 조정해 마지막 한두 글자가 따로 떨어지지 않게 하세요."],
+    'unbalanced-heading': ["한쪽으로 쏠린 제목 줄바꿈", "짧은 마지막 줄이 어색하게 남는다면 제목 너비나 균형 줄바꿈을 검토하세요."],
+    'tiny-text': ["작은 본문 글자", "기본 배율에서 편하게 읽을 수 있는지 확인하고 본문 크기를 높여 보세요."],
+    'undersized-ui-text': ["작은 조작 문구", "버튼과 입력 안내는 축소된 보조 문구보다 잘 보여야 합니다. 크기와 대비를 확인하세요."],
+    'all-caps-body': ["대문자로만 된 본문", "긴 영문은 대소문자를 섞으면 단어 모양이 더 잘 구분됩니다. 대문자 강조는 짧게 쓰세요."],
+    'wide-tracking': ["넓은 본문 자간", "글자 사이가 벌어져 단어를 한눈에 읽기 어렵습니다. 기본 자간에 가깝게 조정하세요."],
+    'text-overflow': ["영역을 넘는 콘텐츠", "긴 이름과 주소에서도 글자가 밖으로 나가지 않도록 최소 너비와 줄바꿈을 확인하세요."],
+    'repeated-container-text': ["한 영역에 반복된 문구", "같은 정보가 여러 번 표시되는 이유를 확인하세요. 불필요한 중복을 줄이면 핵심을 찾기 쉽습니다."],
+    'clipped-overflow-container': ["상위 영역에 잘린 요소", "메뉴나 표시가 부모 경계에 잘리는지 확인하세요. 잘림 설정이나 표시 위치를 조정하세요."],
+    'design-system-font': ["디자인 기준 밖의 글꼴", "디자인 문서에 등록한 글꼴과 대조하고 의도한 예외인지 확인하세요."],
+    'design-system-color': ["디자인 기준 밖의 색상", "가까운 색상 토큰을 찾아 역할이 같은 곳에 일관되게 사용하세요."],
+    'design-system-radius': ["디자인 기준 밖의 모서리 반경", "같은 역할의 요소가 같은 모서리 토큰을 쓰는지 확인하세요."],
+    'design-system-font-size': ["디자인 기준 밖의 글자 크기", "제목, 본문, 보조 문구에 정의한 글자 크기와 대조하세요."],
+    'gpt-thin-border-wide-shadow': ["얇은 테두리와 넓은 그림자", "경계와 그림자가 같은 역할을 하는지 보세요. 하나만으로 구분된다면 나머지는 줄여 보세요."],
+    'repeating-stripes-gradient': ["반복 그라데이션 줄무늬", "장식용 줄무늬가 내용을 읽는 데 방해되는지 확인하세요. 배경 질감은 줄이고, 소리 파형처럼 기능을 설명하는 무늬는 유지해도 됩니다."],
+    'codex-grid-background': ["배경에 깔린 격자무늬", "격자가 정보를 읽는 기준선인지 확인하세요. 순수한 장식이라면 대비를 낮추거나 빼 보세요."],
+    'theater-slop-phrase': ["과장된 연출 문구", "화려한 비유보다 사용자가 실제로 보는 내용과 할 수 있는 일을 적어 보세요."],
+  };
+
+  let reviewTab = 'queue';
+  let reviewPosition = null;
+  let reviewResize = null;
+
+  function showReviewTab(name) {
+    reviewTab = name;
+    const root = reviewHost?.shadowRoot;
+    if (!root) return;
+    for (const tab of ['results', 'queue']) {
+      root.querySelector('.' + tab).hidden = name !== tab;
+      root.querySelector('[data-tab="' + tab + '"]').setAttribute('aria-pressed', String(name === tab));
+    }
+    root.querySelector('.content').scrollTop = 0;
     reviewSpotlight(null);
+    root.querySelectorAll('.target').forEach(b => b.setAttribute('aria-pressed', 'false'));
+  }
+
+  function positionReview(position = reviewPosition) {
+    if (!reviewHost || !position) return;
+    const rect = reviewHost.getBoundingClientRect();
+    const x = Math.max(8, Math.min(position.x, window.innerWidth - rect.width - 8));
+    const y = Math.max(8, Math.min(position.y, window.innerHeight - rect.height - 76));
+    reviewPosition = { x, y };
+    Object.assign(reviewHost.style, { left: x + 'px', top: y + 'px', right: 'auto' });
+  }
+
+  function bindReviewDrag(header) {
+    let offset = null;
+    header.onpointerdown = event => {
+      if (event.button !== 0 || !event.isPrimary || event.target.closest('button')) return;
+      const rect = reviewHost.getBoundingClientRect();
+      offset = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      header.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    };
+    header.onpointermove = event => {
+      if (offset && header.hasPointerCapture(event.pointerId)) {
+        positionReview({ x: event.clientX - offset.x, y: event.clientY - offset.y });
+      }
+    };
+    header.onlostpointercapture = () => { offset = null; };
+    const resize = () => positionReview();
+    window.addEventListener('resize', resize);
+    const observer = new ResizeObserver(resize);
+    observer.observe(reviewHost);
+    reviewResize = () => {
+      observer.disconnect();
+      window.removeEventListener('resize', resize);
+    };
+  }
+
+  function buildReviewGuide() {
+    const guide = reviewNode('section', '', 'guide');
+    guide.hidden = true;
+    const hints = [
+      ['P', '요소 선택', '화면 검토가 열려 있으면 메모를 작성합니다. 닫고 선택하면 시안을 요청할 수 있습니다.'],
+      ['D', '자동 검사', '검사 결과를 읽고 필요한 항목만 담으세요. 위치 후보는 화면의 스타일로 추정합니다.'],
+      ['R', '화면 검토', '내 요청에서 메모를 고친 뒤 한 번에 보냅니다. 새로고침하면 초안이 사라집니다.'],
+    ];
+    for (const [key, name, detail] of hints) {
+      const line = reviewNode('div', '', 'row');
+      line.append(reviewNode('strong', name), reviewNode('kbd', shortcutPrefix + key));
+      guide.append(line, reviewNode('p', detail));
+    }
+    guide.append(reviewNode('strong', '시안 4개 비교하기'),
+      reviewNode('p', '패널을 닫고 요소를 선택한 뒤 ×4로 바꿔 생성하세요. 에이전트가 만든 시안을 ← →로 넘기고 Enter로 채택하거나 Esc로 취소합니다.'));
+    return guide;
+  }
+
+  function reviewEvidence(finding) {
+    const detail = String(finding.detail || '');
+    if (finding.type === 'cream-palette') {
+      const rgb = /rgb\((\d+),\s*(\d+),\s*(\d+)\)/i.exec(detail);
+      return rgb ? '배경색  #' + rgb.slice(1).map(n => Number(n).toString(16).padStart(2, '0')).join('').toUpperCase() : '페이지 배경색';
+    }
+    const vertices = /polygon\(\) with (\d+) vertices/.exec(detail);
+    if (vertices) return '다각형 꼭짓점 ' + vertices[1] + '개';
+    if (finding.type === 'repeating-stripes-gradient') return '반복 그라데이션 사용';
+    // Preserve measured values without putting raw detector prose or markup in the UI.
+    const values = detail.match(/#[a-f0-9]{6}\b|\d+(?:\.\d+)?(?:px|rem|em|ms|%|:1)|rgba?\([\d,. ]+\)|cubic-bezier\([\d,. -]+\)/gi);
+    return values ? '측정값  ' + [...new Set(values)].slice(0, 5).join(' · ') : '';
+  }
+
+  function reviewRule(id) {
+    return Object.hasOwn(reviewRules, id) ? reviewRules[id] : ['디자인 확인 필요', '표시된 위치에서 화면과 동작을 확인하세요.'];
+  }
+
+  function localizeDetectOverlays() {
+    // The stock detector owns its overlays. Only change the Live presentation.
+    document.querySelectorAll('.impeccable-overlay.impeccable-banner').forEach(b => b.remove());
+    document.querySelectorAll('.impeccable-overlay:not(.impeccable-banner)').forEach(overlay => {
+      const group = reviewGroups.find(g => g.target === overlay._targetEl);
+      const label = overlay.querySelector('.impeccable-label');
+      if (!label) return;
+      if (!group) { label.style.display = 'none'; return; }
+      // The detector rewrites its original span on hover. Keep our text independent.
+      label.replaceChildren(reviewNode('span', group.findings.map(f => reviewRule(f.type)[0]).join(' · ')));
+      label.firstChild.style.padding = '4px 8px';
+      overlay._checkLabel = null;
+    });
+  }
+
+
+  function disposeReview() {
+    reviewResize?.();
+    reviewResize = null;
     reviewHost?.remove();
     reviewHost = null;
+  }
+
+  function closeReview() {
+    reviewSpotlight(null);
+    disposeReview();
     updateGlobalBarState();
   }
 
@@ -12775,76 +13051,130 @@ void main() {
     if (designState.open) toggleDesignPanel();
     reviewHost = el('div', {
       position: 'fixed', top: '14px', right: '14px', zIndex: String(Z.bar + 2),
-      width: 'min(370px, 100vw - 28px)',
+      width: 'min(392px, 100vw - 20px)',
     });
     reviewHost.id = PREFIX + '-review';
     const root = reviewHost.attachShadow({ mode: 'open' });
     const style = reviewNode('style');
     style.textContent = `
-      :host { color-scheme: dark; }
+      :host { color-scheme: light; }
       * { box-sizing: border-box; }
-      aside { font: 13px/1.52 ${FONT}; letter-spacing: normal; text-align: left; color: #f6f5f1;
-        background: #202120; border: 1px solid #444543; border-radius: 15px;
-        box-shadow: 0 12px 40px #0004; overflow: auto; overscroll-behavior: contain;
-        max-height: calc(100dvh - 108px); overflow-wrap: anywhere; }
-      header, footer, .row { display: flex; align-items: center; gap: 8px; }
-      header, footer { position: sticky; background: #202120; z-index: 1; padding: 12px 16px; }
-      header { top: 0; border-bottom: 1px solid #3d3f3c; }
-      .poll-status { flex-basis: 100%; }
-      footer { flex-wrap: wrap; bottom: 0; border-top: 1px solid #3d3f3c; }
-      header strong { font-size: 16px; margin-right: auto; }
-      section { padding: 14px 16px; border-bottom: 1px solid #3d3f3c; }
-      section:last-child { border-bottom: none; }
-      button, textarea { font: inherit; color: inherit; background: #353735;
-        border-radius: 7px; padding: 6px 10px; border: 0; }
-      button { cursor: pointer; font-weight: 550; }
-      button:hover { background: #474944; }
-      button:focus-visible, textarea:focus-visible { outline: 2px solid #ffce65; }
-      button:disabled { opacity: .55; cursor: default; }
-      code, .target { font: 12px/1.5 ${MONO}; display: block; color: #ffce65; }
-      .target { width: 100%; text-align: left; background: #302e28; }
-      .target[aria-pressed=true] { box-shadow: inset 0 0 0 1px #ffce65; }
-      .muted { color: #bcbdba; font-size: 12px; }
-      article { margin-top: 12px; }
-      p { margin: 4px 0; }
-      .row strong, .item, footer .primary { flex: 1; min-width: 0; }
-      .primary, .include[aria-pressed=true] { background: #ffce65; color: #211e18; }
-      .primary:hover { background: #ffdb8a; }
-      .tools, .queue .row { padding: 10px 16px; border-bottom: 1px solid #3d3f3c; }
-      textarea { display: block; width: 100%; resize: vertical; margin: 10px 0; }
-      .item p { white-space: pre-wrap; }
-      .queue button { flex: none; }
-      .tools button { flex: none; }
-      .summary { display: flex; align-items: center; justify-content: space-between; }
-      @media (max-width: 620px) {
-        aside { max-height: min(49dvh, 100dvh - 108px); }
-        header, footer { padding: 8px 12px; }
-        section, .tools, .queue .row { padding: 10px 12px; }
+      [hidden] { display:none !important; }
+      aside { --ink:#1b2729; --sub:#536369; --line:#dce4e3; --accent:#00675d;
+        font: 13px/1.55 "Pretendard Variable", ${FONT}; letter-spacing:-.012em; text-align:left;
+        color:var(--ink); background:#fff; border:1px solid #192b3033; border-radius:16px;
+        box-shadow:0 12px 40px #13232926,0 2px 7px #13232914; overflow:hidden;
+        display:flex; flex-direction:column; max-height:calc(100dvh - 96px); word-break:keep-all; overflow-wrap:anywhere; }
+      header, footer, .row, nav { display:flex; align-items:center; gap:8px; }
+      header { cursor:grab; touch-action:none; user-select:none; padding:14px 16px 11px; gap:5px; }
+      header:active { cursor:grabbing; }
+      header strong { font-size:17px; margin-right:auto; letter-spacing:-.04em; }
+      header .grip { font-size:19px; color:#869999; margin-right:3px; }
+      button, select, textarea { font:inherit; color:inherit; letter-spacing:inherit; border:1px solid var(--line);
+        border-radius:8px; padding:6px 10px; background:white; }
+      button { cursor:pointer; font-weight:600; white-space:nowrap; }
+      button:hover { background:#edf3f2; }
+      :focus-visible { outline:2px solid #118477; outline-offset:-2px; }
+      button:disabled { opacity:.55; cursor:default; }
+      header button { padding:3px 7px; color:var(--sub); border-color:transparent; }
+      header button:last-child { font:21px/1 ${FONT}; }
+      .tools { padding:0 16px 12px; font-size:12px; }
+      .tools button { display:inline-flex; align-items:center; gap:6px; }
+      .tools button[aria-pressed=true] { background:#e1f4ef; color:var(--accent); border-color:#9dcfc5; }
+      .tools .muted { line-height:1.45; }
+      nav { padding:0 16px; gap:18px; box-shadow:inset 0 -1px var(--line); }
+      nav button { flex:1; padding:9px 0 10px; border:0; border-bottom:2px solid transparent;
+        background:transparent; border-radius:0; color:var(--sub); font-size:14px; }
+      nav button[aria-pressed=true] { color:var(--accent); border-color:var(--accent); }
+      nav small { margin-left:6px; padding:2px 6px; border-radius:6px; font-size:12px; background:#eff2f3; }
+      nav button[aria-pressed=true] small { background:#dff2ee; }
+      .content { overflow:auto; overscroll-behavior:contain; min-height:0; scrollbar-width:thin; scroll-padding:12px; }
+      .guide, .editor section { padding:14px 18px; background:#edf7f4; border-bottom:1px solid #c6e3de; }
+      .guide p { margin:2px 0 13px; }
+      kbd { font:12px ${MONO}; background:white; border:1px solid #bdcfce; border-radius:5px; padding:2px 6px; }
+      code, .target { font:12px/1.55 ${MONO}; color:var(--accent); }
+      .target { text-align:left; white-space:normal; background:#eff7f5; border-color:transparent; padding:4px 8px; margin:6px 0 0; }
+      .target[aria-pressed=true] { border-color:var(--accent); }
+      .muted { color:var(--sub); font-size:12px; }
+      .summary, .empty { background:#f6f8f8; padding:12px 18px; font-size:12px; color:var(--sub); }
+      .summary { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+      .empty { padding:24px 20px; font-size:13px; }
+      .empty strong { color:var(--ink); }
+      article, .queue .row { margin:0 17px; padding:15px 0 16px; border-bottom:1px solid var(--line); }
+      article:last-child, .queue .row:last-child { border-bottom:0; }
+      .row strong, .item, footer .primary { flex:1; min-width:0; }
+      article strong, .item p { font-size:15px; letter-spacing:-.025em; font-weight:650; }
+      .severity { font-size:11px; font-weight:700; color:#96500b; background:#fff0d8; padding:2px 6px; border-radius:5px; }
+      .severity.advice { color:#425c8a; background:#ebf0fb; }
+      p { margin:6px 0 0; color:#425157; }
+      .evidence { color:var(--ink); font-weight:550; font-size:12px; font-variant-numeric:tabular-nums; }
+      .item p { color:var(--ink); white-space:pre-wrap; }
+      .include, .queue button { padding:4px 9px; font-size:12px; }
+      .include[aria-pressed=true] { background:#e1f4ef; color:var(--accent); border-color:transparent; }
+      .primary { background:var(--accent); color:white; border-color:transparent; }
+      .primary:hover { background:#004e47; }
+      select { margin:8px 0 1px; width:100%; }
+      textarea { display:block; width:100%; resize:vertical; margin:8px 0; line-height:1.5; }
+      footer { border-top:1px solid var(--line); padding:11px 16px 15px; flex-wrap:wrap; }
+      footer button { padding:9px 14px; }
+      .poll-status { flex-basis:100%; }
+      .poll-status::before { content:''; display:inline-block; width:7px; height:7px; border-radius:50%; background:#cf7c15; margin-right:6px; }
+      .poll-status[data-on=true]::before { background:#00806b; }
+      @media (max-width:620px) {
+        aside { max-height:min(58dvh, 100dvh - 88px); }
+        header, footer { padding:8px 12px; }
+        .tools { padding:0 12px 6px; }
+        nav button { padding:5px 0; }
+        .tools span { font-size:11px; }
       }
+      @media (max-height:470px) { .tools, .poll-status { display:none; } }
     `;
     const panel = reviewNode('aside');
     panel.lang = 'ko';
     panel.setAttribute('aria-label', '화면 검토');
     const header = reviewNode('header');
-    const side = reviewButton('위치 이동', () => {
-      const narrow = window.innerWidth <= 620;
-      const flip = narrow ? reviewHost.style.top !== 'auto' : reviewHost.style.right !== 'auto';
-      Object.assign(reviewHost.style, {
-        top: narrow && flip ? 'auto' : '14px', bottom: narrow && flip ? '84px' : 'auto',
-        left: !narrow && flip ? '14px' : 'auto', right: !narrow && flip ? 'auto' : '14px',
-      });
+    const guide = buildReviewGuide();
+    const help = reviewButton('사용법', () => {
+      guide.hidden = !guide.hidden;
+      help.setAttribute('aria-expanded', String(!guide.hidden));
+      root.querySelector('.content').scrollTop = 0;
     });
-    header.append(reviewNode('strong', '화면 검토'), side, reviewButton('닫기', closeReview));
+    help.setAttribute('aria-expanded', 'false');
+    const side = reviewButton('위치 이동', () => {
+      const rect = reviewHost.getBoundingClientRect();
+      const narrow = window.innerWidth <= 620;
+      positionReview({ x: !narrow && rect.left > 32 ? 12 : window.innerWidth - rect.width - 12,
+        y: narrow && rect.top < 32 ? window.innerHeight - rect.height - 84 : 12 });
+    });
+    const close = reviewButton('×', closeReview);
+    close.title = '닫기';
+    close.setAttribute('aria-label', '닫기');
+    header.title = '제목을 끌어 패널을 옮기세요.';
+    help.title = '사용법과 단축키 보기';
+    side.title = '반대편으로 이동 · 제목을 끌어서도 옮길 수 있습니다.';
+    header.append(reviewNode('span', '⠿', 'grip'), reviewNode('strong', '화면 검토'), help, side, close);
+    const nav = reviewNode('nav');
+    for (const [key, label] of [['results', '검사 결과'], ['queue', '보낼 요청']]) {
+      const tab = reviewButton(label, () => { guide.hidden = true; help.setAttribute('aria-expanded', 'false'); showReviewTab(key); });
+      tab.dataset.tab = key;
+      tab.append(reviewNode('small', '0'));
+      nav.append(tab);
+    }
+    const content = reviewNode('div', '', 'content');
     const results = reviewNode('div', '', 'results');
     results.setAttribute('aria-live', 'polite');
-    panel.append(header, reviewNode('div', '', 'row tools'), reviewNode('div', '', 'editor'),
-      reviewNode('div', '', 'queue'), results, reviewNode('footer'));
+    content.append(guide, reviewNode('div', '', 'editor'), reviewNode('div', '', 'queue'), results);
+    panel.append(header, reviewNode('div', '', 'row tools'), nav, content, reviewNode('footer'));
     root.append(style, panel);
     uiAppend(reviewHost);
     defangOutsideHandlers(reviewHost);
+    bindReviewDrag(header);
     renderReviewFindings();
+    showReviewTab(reviewDraft ? 'queue' : reviewTab);
+    positionReview();
     updateGlobalBarState();
   }
+
 
   // A page finding stays page-scoped. Only offer a visual lead when one
   // rendered element carries the reported CSS signature at scan time.
@@ -12899,26 +13229,26 @@ void main() {
   function renderReviewFindings() {
     if (!reviewHost) return;
     const results = reviewHost.shadowRoot.querySelector('.results');
-    const summary = reviewNode('section');
+    const summary = reviewNode('section', '', 'summary');
     const count = reviewGroups.reduce((n, group) => n + group.findings.length, 0);
-    summary.append(reviewNode('strong', detectActive ? 'Detect · ' + (reviewStatus || count + '건') : '자동 검사'));
+    reviewHost.shadowRoot.querySelector('[data-tab=results] small').textContent = count;
     if (!detectActive) {
-      summary.className = 'summary';
-      summary.append(reviewButton('Detect 실행', toggleDetect));
+      summary.append(reviewNode('span', '현재 화면에서 디자인 문제를 찾습니다.'), reviewButton('검사 시작', toggleDetect));
+    } else {
+      summary.append(reviewNode('span', reviewStatus || (count ? '수정할 항목만 골라 담으세요.' : DETECT_EMPTY_MESSAGE)));
+      if (!reviewStatus) summary.append(reviewButton('다시 검사', () => {
+        reviewSpotlight(null);
+        reviewGroups = [];
+        reviewRoute = location.href;
+        reviewStatus = '검사 중…';
+        renderReviewFindings();
+        requestDetectScan();
+      }));
     }
-    if (reviewGroups.some(group => group.target)) summary.append(reviewNode('p', '위치를 누르면 화면에서 강조됩니다. 각 경고는 검토 후보입니다.', 'muted'));
     results.replaceChildren(summary);
     for (const group of reviewGroups) {
-      const block = reviewNode('section');
-      const { selector, isPageLevel, isHidden } = group;
+      const { selector, isPageLevel, isHidden, target } = group;
       const page = isPageLevel || selector === 'body' || selector === 'html';
-      const target = group.target;
-      if (target) {
-        block.append(reviewJump(selector, target, '↗ ' + selector));
-      } else {
-        block.append(reviewNode('code', page ? '페이지 전체 · 위치 후보는 현재 화면의 CSS로 추정합니다.' :
-          (isHidden ? '숨겨진 요소 · ' : '위치 확인 필요 · ') + selector));
-      }
       for (const finding of group.findings) {
         const row = reviewNode('article');
         const title = reviewNode('div', '', 'row');
@@ -12933,23 +13263,28 @@ void main() {
         }
         const include = reviewButton('담기', () => toggleReviewFinding(key, item), 'include');
         include.dataset.key = key;
-        title.append(reviewNode('strong', finding.name || finding.type), include);
-        row.append(title, reviewNode('div', finding.severity + ' · ' + finding.type, 'muted'));
-        if (page && finding.type === 'cream-palette') {
-          row.append(reviewNode('p', '페이지 배경 · 의도한 배경색이라면 유지하세요.'));
+        const [name, advice] = reviewRule(finding.type);
+        const advisory = finding.severity === 'advisory';
+        row.dataset.rule = finding.type;
+        title.append(reviewNode('span', advisory ? '권장' : '경고', advisory ? 'severity advice' : 'severity'),
+          reviewNode('strong', name), include);
+        row.append(title);
+        const evidence = reviewEvidence(finding);
+        if (evidence) row.append(reviewNode('p', evidence, 'evidence'));
+        row.append(reviewNode('p', advice));
+        if (target) {
+          row.append(reviewJump(selector, target, '↗ ' + selector));
         } else if (finding.candidate) {
           const { selector, node } = finding.candidate;
-          row.append(reviewJump(selector, node, '↗ 위치 후보 · ' + selector));
-        } else if (page) {
-          row.append(reviewNode('p', '개별 위치 미확인', 'muted'));
+          const jump = reviewJump(selector, node, '↗ 위치 후보 · ' + selector);
+          jump.title = '계산된 스타일이 일치하는 요소입니다. 실제 원인은 확인이 필요합니다.';
+          row.append(reviewNode('p', '페이지 전체에서 감지 · 아래는 추정 위치입니다.', 'muted'), jump);
+        } else {
+          row.append(reviewNode('p', page ? (finding.type === 'cream-palette' ? '페이지 전체 · 배경색' : '페이지 전체 · 개별 위치 미확인')
+            : (isHidden ? '숨겨진 요소 · ' : '위치 확인 필요 · ') + selector, 'muted'));
         }
-        if (finding.detail) row.append(reviewNode('p', finding.detail));
-        if (finding.description && finding.description !== finding.detail) {
-          row.append(reviewNode('p', finding.description, 'muted'));
-        }
-        block.append(row);
+        results.append(row);
       }
-      results.append(block);
     }
     renderReviewQueue();
   }
@@ -13004,6 +13339,7 @@ void main() {
       reviewRoute = location.href;
       reviewStatus = '검사 중…';
       openReview();
+      showReviewTab('results');
       renderReviewFindings();
       if (!detectScriptLoaded) {
         detectPendingScan = true;
@@ -13021,7 +13357,7 @@ void main() {
       reviewGroups = [];
       reviewStatus = '';
       if (reviewQueue.size || reviewDraft) {
-        reviewSpotlight(null);
+        showReviewTab('queue');
         renderReviewFindings();
       } else closeReview();
       updateGlobalBarState();
@@ -13094,7 +13430,7 @@ void main() {
   function onDetectMessage(e) {
     if (e.source !== window) return;
     if (detectActive && e.data?.source === 'impeccable-error') {
-      reviewStatus = '검사 실패 · ' + String(e.data.message || '원인 미확인');
+      reviewStatus = '검사를 완료하지 못했습니다. 개발자 콘솔을 확인하세요.';
       renderReviewFindings();
       return;
     }
@@ -13122,6 +13458,7 @@ void main() {
             .map(f => ({ ...f, candidate: null })),
           target: !group.isPageLevel && !group.isHidden && reviewTarget(group.selector),
         }));
+      localizeDetectOverlays();
       if (reviewRoute === location.href) reviewPageCandidates(reviewGroups);
       reviewStatus = '';
       renderReviewFindings();
@@ -13196,8 +13533,7 @@ void main() {
     document.removeEventListener('click', handleClick, true);
     document.removeEventListener('keydown', handleKeyDown, true);
     document.removeEventListener('focusout', stopFocusOutIntoChrome, true);
-    reviewHost?.remove();
-    reviewHost = null;
+    disposeReview();
     reviewDraft = null;
     removedNote = null;
     reviewQueue.clear();
