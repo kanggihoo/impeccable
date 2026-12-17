@@ -38,3 +38,26 @@ git merge main
 ```
 
 충돌이 있으면 [CHANGES.md](CHANGES.md)의 동작을 기준으로 병합한다. 특히 Live의 이벤트 형식과 script 로딩 경로, engine pin 변경을 확인한다. 위 검증을 마친 다음 개인 fork에 반영할 때는 `git push origin main custom`을 사용한다. upstream에 PR을 만들거나 release를 발행하는 절차는 없다.
+
+## 전역 설치를 유지한 채 실행하기
+
+fork 루트에서 다음과 같이 빌드한다. 같은 터미널에서 환경 변수를 유지한다.
+
+```sh
+export FORK_DIR="$PWD"
+export IMPECCABLE_HOME="$(mktemp -d)"
+export IMPECCABLE_CREDENTIAL_STORE=file
+bun run build
+bun run fetch:engine
+npx playwright install chromium
+node --test fork/review.test.mjs
+```
+
+실행 중인 dev 서버의 **앱 사본 루트**에서 아래 명령을 쓴다. 첫 줄은 해당 사본에서 Codex와 Claude의 skill로도 사용할 때만 필요하다. 대상에 다른 설치가 있으면 덮어쓰지 않는다.
+
+```sh
+"$FORK_DIR/skill/scripts/impeccable" link --source="$FORK_DIR" --providers=claude,codex --yes
+"$FORK_DIR/skill/scripts/impeccable" live --allow-missing-context --dev-url --auto-config
+```
+
+출력의 `devUrl`로 접속한다. 화면에서 [Review 절차](CHANGES.md)를 따른다. CLI에서 전송 내용을 직접 점검할 경우 같은 앱 경로에서 `"$FORK_DIR/skill/scripts/impeccable" live-poll`을 호출한다. 이 명령은 한 이벤트를 소비하므로 에이전트의 poll과 동시에 실행하지 않는다. 수신 확인만 했다면 `"$FORK_DIR/skill/scripts/impeccable" live-poll --reply EVENT_ID steer_done "전송 확인. 코드 변경 없음."`으로 응답한다. 세션을 마치면 `"$FORK_DIR/skill/scripts/impeccable" live-server stop`으로 정리한다.
