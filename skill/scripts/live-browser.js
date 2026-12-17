@@ -12608,7 +12608,6 @@ void main() {
     reviewHost.shadowRoot.querySelector('.guide').hidden = true;
     reviewHost.shadowRoot.querySelector('header button').setAttribute('aria-expanded', 'false');
     reviewSpotlight(null);
-    reviewHost.shadowRoot.querySelectorAll('.target').forEach(b => b.setAttribute('aria-pressed', 'false'));
     hideHighlight();
     hoveredElement = null;
     renderReviewQueue();
@@ -12735,6 +12734,7 @@ void main() {
         reviewNode('p', '화면에서 고른 요소에 메모를 남기거나 검사 결과에서 필요한 항목만 담으세요.'));
       list.append(empty);
     }
+    let pickNumber = 0;
     for (const [key, { data }] of reviewQueue) {
       const row = reviewNode('div', '', 'row');
       const label = reviewNode('div', '', 'item');
@@ -12742,6 +12742,7 @@ void main() {
         reviewNode('p', data.note || reviewRule(data.rule)[0]));
       const remove = reviewButton('빼기', () => toggleReviewFinding(key));
       remove.disabled = reviewSending || reviewDraft?.key === key;
+      if (data.source === 'Pick') row.append(reviewNode('span', String(++pickNumber), 'pin'));
       row.append(label);
       if (data.source === 'Pick') {
         const edit = reviewButton('수정', () => startReviewNote(reviewQueue.get(key).target, key));
@@ -12780,6 +12781,7 @@ void main() {
     const status = reviewNode('div', '', 'poll-status muted');
     status.setAttribute('role', 'status');
     footer.replaceChildren(status, copy, send);
+    renderReviewMarks();
     syncReviewPolling();
   }
 
@@ -12797,7 +12799,97 @@ void main() {
     return button;
   }
 
-  function reviewSpotlight(selector) {
+  // The review host already follows the top layer. Keep marks in its shadow
+  // tree, outside the scrolling panel, so they never alter application layout.
+  let reviewFocus = null;
+  let stopReviewMarks = null;
+
+  function renderReviewMarks() {
+    stopReviewMarks?.();
+    stopReviewMarks = null;
+    const layer = reviewHost.shadowRoot.querySelector('.marks');
+    layer.replaceChildren();
+    const entries = reviewFocus ? [reviewFocus] : [...reviewQueue.values()].filter(item => item.data.source === 'Pick');
+    if (!entries.length) return;
+
+    const visible = new Set();
+    const observer = new IntersectionObserver(changes => {
+      for (const change of changes) {
+        if (change.isIntersecting) visible.add(change.target);
+        else visible.delete(change.target);
+      }
+    });
+    const marks = entries.map(({ target, route }, index) => {
+      const mark = reviewFocus ? reviewNode('div', '', 'focus-frame')
+        : reviewNode('span', String(index + 1), 'pin');
+      mark.hidden = true;
+      layer.append(mark);
+      observer.observe(target);
+      return { mark, target, route };
+    });
+
+    // Track nested scroll containers, layout shifts and animated transforms.
+    // Read all boxes before painting and skip writes while the page is still.
+    let frame;
+    function place() {
+      const rects = marks.map(({ target, route }) =>
+        route === location.href && target.isConnected && visible.has(target)
+          ? target.getBoundingClientRect() : null);
+      const placed = [];
+      for (const [i, entry] of marks.entries()) {
+        const { mark } = entry;
+        const rect = rects[i];
+        const hidden = !rect?.width || !rect.height;
+        if (mark.hidden !== hidden) mark.hidden = hidden;
+        if (hidden) continue;
+        let x = rect.left - 6;
+        let y = rect.top - 6;
+        if (reviewFocus) {
+          if (entry.width !== rect.width || entry.height !== rect.height) {
+            mark.style.width = (rect.width + 12) + 'px';
+            mark.style.height = (rect.height + 12) + 'px';
+            entry.width = rect.width;
+            entry.height = rect.height;
+          }
+        } else {
+          x = Math.max(4, Math.min(rect.left - 14, window.innerWidth - 30));
+          y = Math.max(4, Math.min(rect.top - 14, window.innerHeight - 30));
+          // Multiple notes can refer to the same element.
+          const start = x, startY = y;
+          while (placed.some(p => Math.abs(p.x - x) < 27 && Math.abs(p.y - y) < 27)) {
+            x += 28;
+            if (x > window.innerWidth - 30) {
+              x = start;
+              y += startY < window.innerHeight / 2 ? 28 : -28;
+            }
+          }
+          placed.push({ x, y });
+        }
+        if (entry.x !== x || entry.y !== y) {
+          mark.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
+          entry.x = x;
+          entry.y = y;
+        }
+      }
+      if (reviewFocus && (!reviewFocus.target.isConnected || reviewFocus.route !== location.href)) {
+        reviewSpotlight(null);
+        return;
+      }
+      frame = requestAnimationFrame(place);
+    }
+    frame = requestAnimationFrame(place);
+    stopReviewMarks = () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }
+
+  function reviewSpotlight(selector, target) {
+    reviewFocus = target ? { target, route: reviewRoute } : null;
+    if (reviewHost) {
+      if (!target) reviewHost.shadowRoot.querySelectorAll('.target').forEach(b => b.setAttribute('aria-pressed', 'false'));
+      renderReviewMarks();
+    }
     window.postMessage({ source: 'impeccable-command', action: selector ? 'highlight' : 'unhighlight', selector }, '*');
   }
 
@@ -12944,7 +13036,6 @@ void main() {
     }
     root.querySelector('.content').scrollTop = 0;
     reviewSpotlight(null);
-    root.querySelectorAll('.target').forEach(b => b.setAttribute('aria-pressed', 'false'));
   }
 
   function positionReview(position = reviewPosition) {
@@ -13034,6 +13125,9 @@ void main() {
 
 
   function disposeReview() {
+    stopReviewMarks?.();
+    stopReviewMarks = null;
+    reviewFocus = null;
     reviewResize?.();
     reviewResize = null;
     reviewHost?.remove();
@@ -13060,6 +13154,15 @@ void main() {
       :host { color-scheme: light; }
       * { box-sizing: border-box; }
       [hidden] { display:none !important; }
+      .marks { position:fixed; inset:0; z-index:-1; overflow:hidden; pointer-events:none; }
+      .marks > * { position:absolute; left:0; top:0; pointer-events:none; }
+      .focus-frame { border:3px solid #ffbf24; border-radius:8px;
+        box-shadow:0 0 0 1.5px #241906, inset 0 0 0 1.5px #241906, 0 0 0 4px #fff9; }
+      .target[aria-pressed=true] { box-shadow:inset 4px 0 #ffbf24; }
+      .pin { display:inline-grid; place-items:center; flex:none; min-width:24px; height:24px;
+        padding:0 4px; border-radius:99px; color:white; background:#00675d;
+        font:700 13px/1 ${FONT}; font-variant-numeric:tabular-nums; }
+      .marks .pin { box-shadow:0 0 0 2px white, 0 2px 7px #13232975; }
       aside { --ink:#1b2729; --sub:#536369; --line:#dce4e3; --accent:#00675d;
         font: 13px/1.55 "Pretendard Variable", ${FONT}; letter-spacing:-.012em; text-align:left;
         color:var(--ink); background:#fff; border:1px solid #192b3033; border-radius:16px;
@@ -13140,19 +13243,12 @@ void main() {
       root.querySelector('.content').scrollTop = 0;
     });
     help.setAttribute('aria-expanded', 'false');
-    const side = reviewButton('위치 이동', () => {
-      const rect = reviewHost.getBoundingClientRect();
-      const narrow = window.innerWidth <= 620;
-      positionReview({ x: !narrow && rect.left > 32 ? 12 : window.innerWidth - rect.width - 12,
-        y: narrow && rect.top < 32 ? window.innerHeight - rect.height - 84 : 12 });
-    });
     const close = reviewButton('×', closeReview);
     close.title = '닫기';
     close.setAttribute('aria-label', '닫기');
     header.title = '제목을 끌어 패널을 옮기세요.';
     help.title = '사용법과 단축키 보기';
-    side.title = '반대편으로 이동 · 제목을 끌어서도 옮길 수 있습니다.';
-    header.append(reviewNode('span', '⠿', 'grip'), reviewNode('strong', '화면 검토'), help, side, close);
+    header.append(reviewNode('span', '⠿', 'grip'), reviewNode('strong', '화면 검토'), help, close);
     const nav = reviewNode('nav');
     for (const [key, label] of [['results', '검사 결과'], ['queue', '보낼 요청']]) {
       const tab = reviewButton(label, () => { guide.hidden = true; help.setAttribute('aria-expanded', 'false'); showReviewTab(key); });
@@ -13165,7 +13261,9 @@ void main() {
     results.setAttribute('aria-live', 'polite');
     content.append(guide, reviewNode('div', '', 'editor'), reviewNode('div', '', 'queue'), results);
     panel.append(header, reviewNode('div', '', 'row tools'), nav, content, reviewNode('footer'));
-    root.append(style, panel);
+    const marks = reviewNode('div', '', 'marks');
+    marks.setAttribute('aria-hidden', 'true');
+    root.append(style, marks, panel);
     uiAppend(reviewHost);
     defangOutsideHandlers(reviewHost);
     bindReviewDrag(header);
@@ -13212,7 +13310,6 @@ void main() {
   function reviewJump(selector, target, label) {
     const jump = reviewButton(label, () => {
       const active = jump.getAttribute('aria-pressed') === 'true';
-      reviewHost.shadowRoot.querySelectorAll('.target').forEach(b => b.setAttribute('aria-pressed', 'false'));
       reviewSpotlight(null);
       if (active) return;
       if (reviewRoute !== location.href || reviewTarget(selector) !== target) {
@@ -13220,7 +13317,7 @@ void main() {
         return;
       }
       jump.setAttribute('aria-pressed', 'true');
-      reviewSpotlight(selector);
+      reviewSpotlight(selector, target);
     }, 'target');
     jump.setAttribute('aria-pressed', 'false');
     return jump;

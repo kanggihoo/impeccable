@@ -27,6 +27,7 @@ test('Live review uses the real browser detector and helper', async t => {
   const server = createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html');
     res.end(`<!doctype html><body>
+      <style>body { min-height: 1800px; margin-left: 48px; }</style>
       <h1 id="headline">Title</h1>
       <button onclick="window.clicked=true" style="height:40px">Action</button>
       <button style="height:40px">Action</button>
@@ -39,6 +40,8 @@ test('Live review uses the real browser detector and helper', async t => {
   t.after(() => server.close());
   await page.goto('http://127.0.0.1:' + server.address().port + '/?secret=private#/items/9?filter=hidden');
   const panel = page.locator('#impeccable-live-review');
+  const pins = panel.locator('.marks .pin');
+  const frame = panel.locator('.marks .focus-frame');
   const detect = page.locator('#impeccable-live-detect-toggle');
   const review = page.locator('#impeccable-live-review-toggle');
   const pick = page.locator('#impeccable-live-pick-toggle');
@@ -85,7 +88,10 @@ test('Live review uses the real browser detector and helper', async t => {
   assert.equal(await panel.getByText('복사', { exact: true }).isDisabled(), true);
   await panel.getByText('수정 저장').click();
   assert.equal(await panel.locator('.queue .item').count(), 1);
+  await pins.first().waitFor();
+  assert.deepEqual(await pins.allTextContents(), ['1']);
   await panel.getByText('빼기').click();
+  assert.equal(await pins.count(), 0);
   await panel.getByText('실행 취소').click();
   assert.equal(await panel.locator('.queue .item p').innerText(), 'Title case');
   await panel.getByRole('button', { name: '닫기' }).click();
@@ -97,11 +103,20 @@ test('Live review uses the real browser detector and helper', async t => {
   const hint = panel.getByText(/위치 후보 · .*stripes/);
   await hint.click();
   await page.locator('.impeccable-spotlight-backdrop.impeccable-visible').waitFor();
+  await frame.waitFor();
+  assert.equal(await frame.evaluate(node => getComputedStyle(node).pointerEvents), 'none');
+  const area = await page.locator('#stripes').boundingBox();
+  const border = await frame.boundingBox();
+  assert.ok(border.x < area.x && border.y < area.y && border.width > area.width && border.height > area.height);
+  assert.equal(await frame.evaluate(node => getComputedStyle(node).borderTopWidth), '3px');
   await hint.click();
   await page.locator('.impeccable-spotlight-backdrop.impeccable-visible').waitFor({ state: 'detached' });
+  assert.equal(await frame.count(), 0);
+  await pins.first().waitFor();
   const jump = panel.locator('.target').filter({ hasText: 'motion' });
   await jump.click();
   await page.locator('.impeccable-spotlight').first().waitFor({ state: 'attached' });
+  await frame.waitFor();
   await jump.click();
   await page.locator('.impeccable-spotlight').first().waitFor({ state: 'detached' });
   const include = panel.locator('article[data-rule=bounce-easing] .include');
@@ -109,6 +124,23 @@ test('Live review uses the real browser detector and helper', async t => {
   await addNote('body > button:first-of-type', 'Button 1');
   assert.equal(await page.evaluate(() => !!window.clicked), false);
   assert.equal(await panel.locator('.queue .item').count(), 3);
+  await pins.nth(1).waitFor();
+  assert.deepEqual(await pins.allTextContents(), ['1', '2']);
+  assert.deepEqual(await panel.locator('.queue .pin').allTextContents(), ['1', '2']);
+  assert.equal(await pins.first().evaluate(n => getComputedStyle(n).pointerEvents), 'none');
+  const second = await pins.nth(1).boundingBox();
+  await page.evaluate(() => window.scrollBy(0, 35));
+  await page.waitForFunction(y => {
+    const pin = document.querySelector('#impeccable-live-review').shadowRoot.querySelectorAll('.marks .pin')[1];
+    return Math.abs(pin.getBoundingClientRect().y - y) < 1;
+  }, second.y - 35);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await addNote('#headline', 'More detail');
+  await pins.nth(2).waitFor();
+  const [a, , b] = await pins.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().x));
+  assert.ok(b - a >= 24, 'two notes on one element stay legible');
+  await panel.locator('.queue .row').filter({ hasText: 'More detail' }).getByText('빼기').click();
+  assert.deepEqual(await pins.allTextContents(), ['1', '2']);
   await panel.locator('.queue .row').filter({ hasText: '탄성이 큰 전환 효과' }).getByText('빼기').click();
   assert.equal(await include.getAttribute('aria-pressed'), 'false');
   await panel.getByRole('button', { name: /검사 결과/ }).click();
@@ -116,6 +148,7 @@ test('Live review uses the real browser detector and helper', async t => {
   await detect.click();
   const send = panel.getByText('선택한 3건 보내기');
   await page.evaluate(() => location.hash = '/other');
+  await pins.first().waitFor({ state: 'hidden' });
   await send.click();
   assert.equal(requests.length, 0);
   await page.evaluate(() => location.hash = '/items/9?filter=hidden');
@@ -135,6 +168,7 @@ test('Live review uses the real browser detector and helper', async t => {
   assert.equal(requests.length, 1);
   await send.click();
   await panel.getByText('선택한 0건 보내기').waitFor();
+  assert.equal(await pins.count(), 0);
   assert.equal(requests.length, 2);
   assert.equal(requests[0].message, requests[1].message);
   const event = JSON.parse(runEngineSync('live-poll', ['--types=steer', '--timeout=5000'], { cwd }));
@@ -163,7 +197,11 @@ test('Live review uses the real browser detector and helper', async t => {
   assert.equal(await hint.count(), 0, 'two candidates must not imply a unique location');
   await page.setViewportSize({ width: 390, height: 844 });
   const before = await panel.boundingBox();
-  await panel.getByText('위치 이동').click();
+  assert.equal(await panel.getByRole('button', { name: '위치 이동' }).count(), 0);
+  await page.mouse.move(before.x + 35, before.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(before.x + 35, before.y + 220, { steps: 4 });
+  await page.mouse.up();
   const after = await panel.boundingBox();
   assert.ok(after.y > before.y && after.y + after.height < 844);
   assert.equal(await page.evaluate(() => window.innerWidth), 390);
