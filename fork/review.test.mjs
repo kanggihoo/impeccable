@@ -31,7 +31,7 @@ test('Live review uses the real browser detector and helper', async t => {
       <button onclick="window.clicked=true" style="height:40px">Action</button>
       <button style="height:40px">Action</button>
       <div id="motion" style="width:120px;height:50px;transition:transform .5s cubic-bezier(.34,1.56,.64,1)">Motion</div>
-      <div style="height:30px;background:repeating-linear-gradient(45deg,red 0 2px,blue 2px 4px)"></div>
+      <div id="stripes" style="height:30px;background:repeating-linear-gradient(45deg,red 0 2px,blue 2px 4px)"></div>
       <script src="http://localhost:${port}/live.js?token=${token}"></script>
     </body>`);
   });
@@ -51,11 +51,35 @@ test('Live review uses the real browser detector and helper', async t => {
     await panel.getByText('메모 담기').click();
   };
   await review.click();
-  await addNote('#headline', 'Title case');
+  await panel.getByText(/polling 없음/).waitFor();
+  await addNote('#headline', 'Old note');
+  const edit = panel.getByRole('button', { name: '수정', exact: true });
+  const input = panel.getByRole('textbox');
+  await edit.click();
+  assert.equal(await input.inputValue(), 'Old note');
+  await input.fill('Cancelled');
+  await panel.getByText('취소', { exact: true }).click();
+  assert.equal(await panel.locator('.queue .item p').innerText(), 'Old note');
+  await edit.click();
+  await input.fill('Title case');
+  await panel.getByText('닫기').click();
+  await review.click();
+  assert.equal(await input.inputValue(), 'Title case');
+  assert.equal(await panel.getByText('복사', { exact: true }).isDisabled(), true);
+  await panel.getByText('수정 저장').click();
+  assert.equal(await panel.locator('.queue .item').count(), 1);
+  await panel.getByText('빼기').click();
+  await panel.getByText('실행 취소').click();
+  assert.equal(await panel.locator('.queue .item p').innerText(), 'Title case');
   await panel.getByText('닫기').click();
   await detect.click();
   await panel.getByText(/bounce-easing/).first().waitFor();
   await panel.getByText(/페이지 전체/).first().waitFor();
+  const hint = panel.getByText(/위치 후보 · .*stripes/);
+  await hint.click();
+  await page.locator('.impeccable-spotlight-backdrop.impeccable-visible').waitFor();
+  await hint.click();
+  await page.locator('.impeccable-spotlight-backdrop.impeccable-visible').waitFor({ state: 'detached' });
   const jump = panel.locator('.target').filter({ hasText: 'motion' });
   await jump.click();
   await page.locator('.impeccable-spotlight').first().waitFor({ state: 'attached' });
@@ -66,7 +90,7 @@ test('Live review uses the real browser detector and helper', async t => {
   await addNote('body > button:first-of-type', 'Button 1');
   assert.equal(await page.evaluate(() => !!window.clicked), false);
   assert.equal(await panel.locator('.queue .item').count(), 3);
-  await panel.locator('.queue button').nth(1).click();
+  await panel.locator('.queue .row').filter({ hasText: 'bounce-easing' }).getByText('빼기').click();
   assert.equal(await include.getAttribute('aria-pressed'), 'false');
   await include.click();
   await detect.click();
@@ -106,6 +130,15 @@ test('Live review uses the real browser detector and helper', async t => {
   assert.doesNotMatch(event.message, /outerHTML|cssCustomProperties|onclick/);
   runEngineSync('live-poll', ['--reply', event.id, 'steer_done', 'Test only. No changes.'], { cwd });
   await page.locator('#impeccable-live-page-chat-input:enabled').waitFor({ state: 'attached' });
+  await page.evaluate(() => {
+    const stripes = document.getElementById('stripes');
+    const other = stripes.cloneNode(true);
+    other.id = 'another';
+    stripes.after(other);
+  });
+  await detect.click();
+  await panel.getByText(/repeating-stripes-gradient/).first().waitFor();
+  assert.equal(await hint.count(), 0, 'two candidates must not imply a unique location');
   await page.setViewportSize({ width: 390, height: 844 });
   const before = await panel.boundingBox();
   await panel.getByText('위치 이동').click();
